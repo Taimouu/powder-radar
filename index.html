@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="de-CH">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Powder- und Lawinen-Radar</title>
+<style>
+:root{--text:#16212e;--leise:#566475;--linie:#d5dce4;--grund:#eef2f6;--karte:#fff;--blau:#0b5cad;--warn:#b3261e}
+*{box-sizing:border-box}
+body{margin:0;background:var(--grund);color:var(--text);font:16px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+main{max-width:760px;margin:0 auto;padding:16px 12px 40px}
+h1{font-size:22px;margin:0 0 12px}
+h2{font-size:18px;margin:0}
+a{color:var(--blau)}
+.leise{color:var(--leise);font-size:14px}
+#tage{display:flex;gap:6px}
+button{font:inherit;border:1px solid var(--linie);background:var(--karte);color:var(--text);border-radius:8px;padding:8px 10px;min-height:44px;cursor:pointer}
+#tage button{flex:1 1 0;padding:8px 2px;font-size:15px;line-height:1.2}
+#tage button[aria-pressed=true]{background:var(--blau);border-color:var(--blau);color:#fff}
+:focus-visible{outline:3px solid #f0a000;outline-offset:2px}
+#stand{display:flex;gap:10px;align-items:center;justify-content:space-between;margin:12px 0}
+#stand p{margin:0}
+.fehler{background:#fff;border-left:5px solid var(--warn);padding:10px 12px;margin:0 0 12px}
+.karte{background:var(--karte);border:1px solid var(--linie);border-radius:10px;padding:12px;margin:12px 0}
+table{width:100%;border-collapse:collapse}
+#uebersicht{padding:4px 12px}
+#uebersicht th{font-size:13px;font-weight:500;color:var(--leise);text-align:right;padding:6px 0 6px 6px;vertical-align:bottom}
+#uebersicht th:first-child{text-align:left;padding-left:0}
+#uebersicht tbody{border-top:1px solid var(--linie)}
+#uebersicht td{text-align:right;padding:8px 0 2px 6px;vertical-align:top;white-space:nowrap}
+#uebersicht td:first-child{text-align:left;padding-left:0;font-weight:600;white-space:normal}
+#uebersicht tr.stufen td{padding:2px 0 10px;font-weight:400;font-size:15px}
+.gross{font-size:20px;font-weight:700}
+.stufe{display:inline-block;border:1px solid #6b7785;border-radius:6px;padding:1px 7px;margin:2px 4px 2px 0;font-size:14px;font-weight:600;white-space:nowrap}
+.s0{background:#fff;border-style:dashed;color:var(--leise)}
+.s1{background:#e3e7eb}
+.s2{background:#ffee58}
+.s3{background:#ff9800;border:2px solid #000}
+.s4{background:#d50000;color:#fff;border:2px solid #000}
+.s5{background:#4a0010;color:#fff;border:2px solid #000}
+.achtung{font-weight:700;color:var(--warn);font-size:14px}
+.kopf{display:flex;justify-content:space-between;gap:8px;align-items:baseline;flex-wrap:wrap}
+dl{display:grid;grid-template-columns:1fr 1fr;gap:6px 12px;margin:10px 0}
+dt{color:var(--leise);font-size:13px}
+dd{margin:0;font-weight:600}
+.region{border-top:1px solid var(--linie);padding:8px 0}
+.region p{margin:2px 0}
+footer{font-size:14px;color:var(--leise)}
+@media(min-width:600px){dl{grid-template-columns:repeat(5,1fr)}}
+</style>
+</head>
+<body>
+<main>
+<h1>Powder- und Lawinen-Radar</h1>
+<div id="tage" role="group" aria-label="Skitag wählen"></div>
+<div id="stand"><p class="leise" id="abruf" aria-live="polite"></p><button id="neu">Aktualisieren</button></div>
+<div id="meldungen" role="status"></div>
+<div id="inhalt"></div>
+<footer>
+<p>Alle Schnee- und Wetterwerte sind <strong>Prognosen</strong> aus einem Wettermodell, auch für bereits vergangene Stunden. Es sind keine Messwerte. Sortiert wird nur nach Neuschnee 72 h. Die Lawinengefahr hat keinen Einfluss auf die Reihenfolge.</p>
+<p>Diese App ersetzt das Lawinenbulletin nicht. Lies vor jeder Tour das vollständige Bulletin, auch am Morgen (Update um 8 Uhr möglich).</p>
+<p>Quellen: Lawinenbulletin vom WSL-Institut für Schnee- und Lawinenforschung SLF (<a href="https://www.slf.ch">www.slf.ch</a>, CC BY 4.0). Prognose von <a href="https://open-meteo.com/en/docs/meteoswiss-api">Open-Meteo</a> mit dem Modell ICON-CH von MeteoSchweiz.</p>
+<p>Im Gelände etwas beobachtet? <a href="https://whiterisk.ch/de/conditions/submit-observation">Rückmeldung ans SLF</a></p>
+</footer>
+</main>
+
+<script id="logik">
+// ---------- Einstellungen ----------
+const GEBIETE = [
+  {name:'Arosa Lenzerheide', punkt:'Hörnli', lat:46.7671, lon:9.6209, hoehe:2494,
+   regionen:[['CH-5122','Schanfigg','Arosa, Churwalden'],['CH-5221','Domleschg - Lenzerheide','Lenzerheide']]},
+  {name:'Flims Laax', punkt:'Crap Masegn', lat:46.8424, lon:9.1801, hoehe:2471,
+   regionen:[['CH-5124','Flims','Hauptteil'],['CH-3113','Glarus Süd-Sernftal','Vorab']]},
+  {name:'Davos Klosters', punkt:'Weissfluhjoch', lat:46.8332, lon:9.8056, hoehe:2669,
+   regionen:[['CH-5123','Davos','Jakobshorn, Pischa, Parsenn'],['CH-5112','Südliches Prättigau','Gotschna, Parsenn'],
+             ['CH-5122','Schanfigg','Weissfluhjoch, Parsenn'],['CH-5111','Nördliches Prättigau','Madrisa'],['CH-5231','Albulatal','Rinerhorn']]},
+  {name:'Flumserberg', punkt:'Leist', lat:47.0651, lon:9.2332, hoehe:2218, regionen:[['CH-3223','Flumserberg','ganzes Gebiet']]},
+  {name:'Pizol', punkt:'Laufböden', lat:46.9797, lon:9.4364, hoehe:2226, regionen:[['CH-3224','Sarganserland','ganzes Gebiet']]},
+];
+const BULLETIN_LINK = 'https://www.slf.ch/de/lawinenbulletin-und-schneesituation/';
+const STUNDE = 3600e3;
+
+// ---------- Datum und Zeit (immer Schweizer Zeit) ----------
+const teile = ms => Object.fromEntries(new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Zurich',hourCycle:'h23',
+  year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}).formatToParts(ms).map(p=>[p.type,p.value]));
+const datum = ms => { const t=teile(ms); return `${t.year}-${t.month}-${t.day}`; };
+const plusTage = (tag,n) => new Date(Date.parse(tag+'T12:00:00Z')+n*24*STUNDE).toISOString().slice(0,10);
+function zeitpunkt(tag, stunde){            // z. B. 9 Uhr Schweizer Zeit am gewählten Tag
+  const utc = Date.parse(`${tag}T${String(stunde).padStart(2,'0')}:00:00Z`);
+  return [1,2].map(v=>utc-v*STUNDE).find(ms=>+teile(ms).hour===stunde && datum(ms)===tag);
+}
+const zeitText = ms => new Intl.DateTimeFormat('de-CH',{timeZone:'Europe/Zurich',weekday:'short',day:'numeric',month:'numeric',hour:'2-digit',minute:'2-digit'}).format(ms);
+
+// ---------- Prognose ----------
+function prognoseUrl(){
+  const l = k => GEBIETE.map(g=>g[k]).join(',');
+  return `https://api.open-meteo.com/v1/forecast?latitude=${l('lat')}&longitude=${l('lon')}&elevation=${l('hoehe')}`+
+    '&models=meteoswiss_icon_seamless&hourly=snowfall,wind_speed_10m,wind_gusts_10m,temperature_2m'+
+    '&wind_speed_unit=kmh&timezone=Europe%2FZurich&past_days=3&forecast_days=5';
+}
+// Liefert null, sobald ein einziger Stundenwert fehlt. So entsteht nie eine zu kleine Summe.
+function abschnitt(h, name, von, bis){
+  if(!h || !Array.isArray(h[name]) || von<0 || bis<von) return null;
+  const w = h[name].slice(von, bis+1);
+  return w.length===bis-von+1 && w.every(Number.isFinite) ? w : null;
+}
+function wetter(ort, tag){
+  const h = ort && ort.hourly, zeit = h && Array.isArray(h.time) ? h.time : [];
+  const neun = zeit.indexOf(tag+'T09:00'), sechzehn = zeit.indexOf(tag+'T16:00');
+  const summe = n => { const w = neun<0 ? null : abschnitt(h,'snowfall',neun-n+1,neun); return w && w.reduce((a,b)=>a+b,0); };
+  const tags = (name,ab=neun) => neun<0 || sechzehn<0 ? null : abschnitt(h,name,ab,sechzehn);
+  const max = w => w && Math.max(...w), t = tags('temperature_2m');
+  return {schnee24:summe(24), schnee72:summe(72), wind:max(tags('wind_speed_10m')),
+    boeen:max(tags('wind_gusts_10m',neun+1)),   // Böen gelten für die Stunde davor
+    temp: t && [Math.min(...t),Math.max(...t)]};
+}
+// Antwortet Open-Meteo, rechnet aber mit einem alten Modelllauf, gilt die Prognose als veraltet.
+// Neue Läufe kommen normalerweise alle 3 bzw. 6 Stunden. Ergebnis: 'aktuell', 'veraltet' oder 'unklar'.
+const LAUF_URLS = ['ch1','ch2'].map(m=>`https://api.open-meteo.com/data/meteoswiss_icon_${m}/static/meta.json`);
+function modellAlter(metas, jetzt){
+  const start = metas.map(m=>m && m.last_run_initialisation_time*1000);
+  if(start.some(z=>Number.isFinite(z) && z>0 && jetzt-z>24*STUNDE)) return 'veraltet';
+  return start.every(z=>Number.isFinite(z) && z>0) ? 'aktuell' : 'unklar';
+}
+function rangliste(prognose, tag){
+  return GEBIETE.map((g,i)=>({g, w:wetter(prognose && prognose[i], tag)})).sort((a,b)=>
+    (b.w.schnee72??-1)-(a.w.schnee72??-1) || a.g.name.localeCompare(b.g.name,'de'));
+}
+
+// ---------- Lawinenbulletin ----------
+// Heute zählt der jetzige Zeitpunkt, damit auch ein Update während des Tages erscheint.
+const stichzeit = (tag, jetzt) => tag===datum(jetzt) ? Math.max(jetzt, zeitpunkt(tag,9)) : zeitpunkt(tag,9);
+const bulletinUrl = (tag, jetzt) => 'https://aws.slf.ch/api/bulletin/caaml/v5/de/json?activeAt='+new Date(stichzeit(tag,jetzt)).toISOString();
+const STUFEN = {low:[1,'gering'],moderate:[2,'mässig'],considerable:[3,'erheblich'],high:[4,'gross'],very_high:[5,'sehr gross']};
+const ZEITRAUM = {all_day:'ganztags',earlier:'früher am Tag',later:'im Tagesverlauf'};
+const PROBLEM = {new_snow:'Neuschnee',wind_slab:'Triebschnee',persistent_weak_layers:'Altschnee',wet_snow:'Nassschnee',gliding_snow:'Gleitschnee',
+  cornices:'Wechten',no_distinct_avalanche_problem:'Kein ausgeprägtes Lawinenproblem',favourable_situation:'Günstige Situation'};
+const RICHTUNG = {N:'N',NE:'NO',E:'O',SE:'SO',S:'S',SW:'SW',W:'W',NW:'NW'};
+const ZWISCHEN = {minus:'−',neutral:'=',plus:'+'};
+
+function hoeheText(e){
+  if(!e) return '';
+  const m = v => v==='treeline' ? 'der Waldgrenze' : v+' m';
+  if(e.lowerBound && e.upperBound) return `zwischen ${m(e.lowerBound)} und ${m(e.upperBound)}`;
+  return e.lowerBound ? `über ${m(e.lowerBound)}` : e.upperBound ? `unter ${m(e.upperBound)}` : '';
+}
+const ortText = x => [hoeheText(x.elevation),(x.aspects||[]).map(a=>RICHTUNG[a]||a).join(' ')].filter(Boolean).join(', ');
+
+function gefahr(bulletins, id, tag, jetzt){
+  const unbekannt = grund => ({bekannt:false, grund, stufen:[], probleme:[]});
+  if(!Array.isArray(bulletins)) return unbekannt('Bulletin nicht abrufbar');
+  const treffer = bulletins.filter(b=>(b.regions||[]).some(r=>r.regionID===id));
+  if(!treffer.length) return unbekannt('Für diesen Tag liegt noch kein Bulletin vor');
+  if(treffer.length>1) return unbekannt('Bulletin nicht eindeutig');
+  const b = treffer[0], von = Date.parse(b.validTime?.startTime), bis = Date.parse(b.validTime?.endTime), ziel = stichzeit(tag,jetzt);
+  if(!Number.isFinite(von) || !Number.isFinite(bis)) return unbekannt('Gültigkeit fehlt');
+  if(!(von<=ziel && ziel<bis)) return unbekannt(`Bulletin gilt nicht für diesen Zeitpunkt (${zeitText(von)} bis ${zeitText(bis)})`);
+  // Angekündigtes Update seit über einer Stunde überfällig: als veraltet behandeln.
+  const naechstes = Date.parse(b.nextUpdate);
+  if(jetzt > naechstes+STUNDE) return unbekannt(`Bulletin veraltet, Update war angekündigt auf ${zeitText(naechstes)}`);
+  const roh = b.dangerRatings||[];
+  // Ein einziger unlesbarer Eintrag genügt für «unbekannt», damit nie nur ein Teil erscheint.
+  if(!roh.length || roh.some(r=>!Object.hasOwn(STUFEN,r.mainValue))) return unbekannt('Bulletin enthält keine lesbare Gefahrenstufe');
+  return {bekannt:true, von, bis, ausgabe:Date.parse(b.publicationTime), naechstes,
+    stufen: roh.map(r=>({zahl:STUFEN[r.mainValue][0], wort:STUFEN[r.mainValue][1], zwischen:ZWISCHEN[r.customData?.CH?.subdivision]||'',
+      zeit:ZEITRAUM[r.validTimePeriod]||r.validTimePeriod||'ganztags', ort:ortText(r)})),
+    probleme: (b.avalancheProblems||[]).filter(p=>p.problemType||p.elevation||p.aspects).map(p=>({
+      name:PROBLEM[p.problemType]||'Lawinenproblem', ort:ortText(p), zeit:ZEITRAUM[p.validTimePeriod]||p.validTimePeriod||'',
+      stufe:STUFEN[p.dangerRatingValue]}))};
+}
+</script>
+
+<script>
+// ---------- Anzeige ----------
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c=>`&#${c.charCodeAt(0)};`);
+const FRAGE = '<span class="leise">unbekannt</span>';
+const zahl = (x,einheit) => x===null ? FRAGE : `${Math.round(x)||0}${einheit}`.replace('-','−');
+const schnee = x => x===null ? FRAGE : x>0 && x<0.5 ? '&lt;1 cm' : zahl(x,' cm');
+const temp = t => { if(!t) return FRAGE; const [a,b]=t.map(x=>zahl(x,'')); return a===b ? `${a} °C` : `${a} bis ${b} °C`; };
+const paar = w => w.wind===null && w.boeen===null ? FRAGE : `${zahl(w.wind,'')} / ${zahl(w.boeen,'')}`;
+
+let tag = null, stand = null, lauf = 0;
+
+async function holen(url){
+  const r = await fetch(url,{cache:'no-store',signal:AbortSignal.timeout(20000)});
+  if(!r.ok) throw new Error('HTTP '+r.status);
+  return r.json();
+}
+async function laden(){
+  const nr = ++lauf, jetzt = Date.now();
+  if(!tag || tag<datum(jetzt)) tag = plusTage(datum(jetzt),1);
+  stand = null; zeichnen();                       // alte Werte sofort entfernen
+  const [p,s,...m] = await Promise.allSettled([holen(prognoseUrl()), holen(bulletinUrl(tag,jetzt)), ...LAUF_URLS.map(holen)]);
+  if(nr!==lauf) return;                           // inzwischen wurde ein anderer Tag gewählt
+  const alter = modellAlter(m.map(x=>x.value), jetzt);
+  const prognose = alter!=='veraltet' && p.status==='fulfilled' && Array.isArray(p.value) && p.value.length===GEBIETE.length ? p.value : null;
+  const bulletins = s.status==='fulfilled' && Array.isArray(s.value?.bulletins) ? s.value.bulletins : null;
+  stand = {zeit:Date.now(), prognose, bulletins, alter};
+  zeichnen();
+}
+const zusatz = s => [s.zeit==='ganztags'?'':s.zeit, s.ort].filter(Boolean).join(', ');
+function marke(s, mitZusatz){
+  const z = mitZusatz===true && zusatz(s);
+  return `<span class="stufe s${s.zahl}">${s.zahl>=3?'⚠ ':''}${s.zahl}${s.zwischen} ${s.wort}${z?' '+esc(z):''}</span>`;
+}
+function regionHtml([id,name,teil], g){
+  const kopf = `<strong>${esc(name)}</strong> <span class="leise">(${esc(teil)})</span>`;
+  if(!g.bekannt) return `<div class="region"><p>${kopf}</p><p><span class="stufe s0">Gefahrenstufe unbekannt</span></p><p class="leise">${esc(g.grund)}. Gültigkeit: unbekannt</p></div>`;
+  return `<div class="region"><p>${kopf}</p>`+
+    g.stufen.map(s=>`<p>${marke(s)} ${esc([s.zeit,s.ort].filter(Boolean).join(', '))}</p>`).join('')+
+    (g.probleme.length ? g.probleme.map(p=>`<p class="leise">${esc(p.name)}: ${esc([p.ort||'ohne Angabe zu Höhe und Hangrichtung',p.zeit,p.stufe?`Stufe ${p.stufe[0]}`:''].filter(Boolean).join(', '))}</p>`).join('')
+      : '<p class="leise">Keine Angaben zu Höhe und Hangrichtung in den Daten</p>')+
+    `<p class="leise">Gültig ${esc(zeitText(g.von))} bis ${esc(zeitText(g.bis))}</p></div>`;
+}
+function zeichnen(){
+  const jetzt = Date.now(), heute = datum(jetzt);
+  $('tage').innerHTML = [0,1,2,3,4].map(n=>{
+    const d = plusTage(heute,n), t = new Date(d+'T12:00:00Z');
+    const name = ['Heute','Morgen'][n] || new Intl.DateTimeFormat('de-CH',{weekday:'short',timeZone:'UTC'}).format(t);
+    return `<button data-tag="${d}" aria-pressed="${d===tag}">${name}<br>${t.getUTCDate()}.${t.getUTCMonth()+1}.</button>`;
+  }).join('');
+  if(!stand){ $('abruf').textContent='Daten werden geladen …'; $('meldungen').innerHTML=''; $('inhalt').innerHTML=''; return; }
+  $('abruf').textContent = 'Letzter Abruf: '+zeitText(stand.zeit);
+  $('meldungen').innerHTML =
+    (stand.prognose?(stand.alter==='unklar'?'<p class="fehler">Es liess sich nicht prüfen, wie alt der Modelllauf der Prognose ist. Die Schnee- und Wetterwerte könnten veraltet sein.</p>':'')
+      :`<p class="fehler">Die Prognose von Open-Meteo ist ${stand.alter==='veraltet'?'veraltet (Modelllauf älter als 24 Stunden)':'nicht abrufbar'}. Schnee und Wetter sind unbekannt, die Reihenfolge ist alphabetisch.</p>`)+
+    (stand.bulletins?'':'<p class="fehler">Das Lawinenbulletin des SLF ist nicht abrufbar. Alle Gefahrenstufen sind unbekannt.</p>');
+  const liste = rangliste(stand.prognose, tag).map(x=>({...x, regionen:x.g.regionen.map(r=>[r,gefahr(stand.bulletins,r[0],tag,jetzt)])}));
+  const ueber = liste.map(({g,w,regionen},i)=>`<tbody>
+    <tr><td>${w.schnee72===null?'':(i+1)+'. '}${esc(g.name)}</td><td class="gross">${schnee(w.schnee72)}</td><td>${schnee(w.schnee24)}</td><td>${paar(w)}</td></tr>
+    <tr class="stufen"><td colspan="3">${regionen.map(([,r])=>r.bekannt?r.stufen.map(x=>marke(x,true)):['<span class="stufe s0">Stufe unbekannt</span>']).flat().filter((m,k,a)=>a.indexOf(m)===k).join('')}</td><td>${temp(w.temp)}</td></tr></tbody>`).join('');
+  const karten = liste.map(({g,w,regionen})=>{
+    const hoch = regionen.some(([,r])=>r.stufen.some(s=>s.zahl>=3));
+    return `<section class="karte"><div class="kopf"><h2>${esc(g.name)}</h2><span class="leise">Prognose für ${esc(g.punkt)}, ${g.hoehe} m</span></div>
+    <dl><div><dt>Neuschnee 72 h</dt><dd>${schnee(w.schnee72)}</dd></div><div><dt>Neuschnee 24 h</dt><dd>${schnee(w.schnee24)}</dd></div>
+    <div><dt>Wind max.</dt><dd>${zahl(w.wind,' km/h')}</dd></div><div><dt>Böen max.</dt><dd>${zahl(w.boeen,' km/h')}</dd></div><div><dt>Temperatur</dt><dd>${temp(w.temp)}</dd></div></dl>
+    ${hoch?'<p class="achtung">⚠ Lawinengefahr Stufe 3 oder höher</p>':''}
+    ${regionen.map(([r,x])=>regionHtml(r,x)).join('')}
+    <a href="${BULLETIN_LINK}">Vollständiges Bulletin beim SLF</a></section>`;}).join('');
+  $('inhalt').innerHTML = `<div class="karte" id="uebersicht"><table><thead><tr><th>Prognose für ${esc(zeitText(zeitpunkt(tag,9)).split(',').slice(0,2).join(','))}</th><th>Schnee<br>72 h</th><th>Schnee<br>24 h</th><th>Wind / Böen<br>km/h, Temp.</th></tr></thead>${ueber}</table></div>
+    <p class="leise">Neuschnee jeweils bis 9 Uhr des gewählten Tags. Wind, Böen und Temperatur von 9 bis 16 Uhr. Hat ein Gebiet mehrere Warnregionen, stehen alle vorkommenden Stufen da.</p>${karten}`;
+}
+$('tage').onclick = e => { const b=e.target.closest('button'); if(b){ tag=b.dataset.tag; laden(); } };
+$('neu').onclick = laden;
+// Offene Seite nie still veralten lassen: nach 30 Minuten, zum Bulletinwechsel und um Mitternacht neu laden.
+function pruefen(){
+  if(document.hidden || !stand) return;
+  const jetzt = Date.now(), alt = jetzt-stand.zeit;
+  const wechsel = (stand.bulletins||[]).some(b=>[b.nextUpdate,b.validTime?.endTime].some(z=>Date.parse(z)>stand.zeit && Date.parse(z)<=jetzt));
+  if(alt>STUNDE/2 || wechsel || datum(jetzt)!==datum(stand.zeit)) laden();
+}
+setInterval(pruefen,60000);
+document.addEventListener('visibilitychange',pruefen);
+laden();
+</script>
+</body>
+</html>
